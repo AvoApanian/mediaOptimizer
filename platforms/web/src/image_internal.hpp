@@ -8,6 +8,38 @@
 
 namespace mediaopt::web::detail {
 
+struct ImageMetadata {
+    Format format = Format::Unknown;
+
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+
+    bool animated = false;
+    bool has_exif = false;
+    bool has_icc = false;
+    bool has_xmp = false;
+    bool has_iptc = false;
+    bool has_comments = false;
+    bool has_text = false;
+    bool has_unknown_chunks = false;
+    bool high_bit_depth = false;
+
+    bool safe_to_optimize = false;
+    std::string reason;
+};
+
+bool scan_jpeg_metadata(
+    ImageView input,
+    ImageMetadata& metadata,
+    std::string& error
+);
+
+bool scan_image_metadata(
+    ImageView input,
+    ImageMetadata& metadata,
+    std::string& error
+);
+
 struct DecodedImage {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
@@ -48,6 +80,14 @@ bool encode_webp(
     const DecodedImage& input,
     int quality,
     std::vector<std::uint8_t>& output,
+    std::string& error
+);
+
+
+bool resize_image(
+    const DecodedImage& input,
+    std::uint32_t max_dimension,
+    DecodedImage& output,
     std::string& error
 );
 

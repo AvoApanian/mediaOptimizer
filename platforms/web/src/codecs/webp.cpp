@@ -109,42 +109,76 @@ bool encode_webp(
         return false;
     }
 
-    const std::uint64_t max_size =
-        static_cast<std::uint64_t>(
-            std::numeric_limits<std::size_t>::max());
+    const std::uint64_t pixel_count =
+        static_cast<std::uint64_t>(input.width) * input.height;
 
-    if (static_cast<std::uint64_t>(input.width) >
-        max_size / 4 / input.height) {
+    if (pixel_count >
+        static_cast<std::uint64_t>(
+            std::numeric_limits<std::size_t>::max() / 4)) {
         error = "Image is too large for this platform.";
         return false;
     }
 
     const std::size_t expected_size =
-        static_cast<std::size_t>(input.width) *
-        static_cast<std::size_t>(input.height) * 4;
+        static_cast<std::size_t>(pixel_count) * 4;
 
     if (input.pixels.size() != expected_size) {
         error = "Invalid RGBA pixel buffer size.";
         return false;
     }
 
-    std::uint8_t* raw_output = nullptr;
+    WebPConfig config{};
 
-    const std::size_t encoded_size = WebPEncodeRGBA(
-        input.pixels.data(),
-        static_cast<int>(input.width),
-        static_cast<int>(input.height),
-        static_cast<int>(input.width * 4),
-        static_cast<float>(quality),
-        &raw_output
-    );
+    if (!WebPConfigPreset(
+            &config,
+            WEBP_PRESET_DEFAULT,
+            static_cast<float>(quality))) {
+        error = "WebP configuration initialization failed.";
+        return false;
+    }
 
-    std::unique_ptr<std::uint8_t, decltype(&WebPFree)> encoded(
-        raw_output,
-        &WebPFree
-    );
+    config.quality = static_cast<float>(quality);
+    config.method = 6;
+    config.alpha_quality = 100;
+    config.use_sharp_yuv = 1;
+    config.thread_level = 1;
 
-    if (encoded_size == 0 || !encoded) {
+    if (!WebPValidateConfig(&config)) {
+        error = "Invalid WebP encoder configuration.";
+        return false;
+    }
+
+    WebPPicture picture{};
+
+    if (!WebPPictureInit(&picture)) {
+        error = "WebP picture initialization failed.";
+        return false;
+    }
+
+    picture.width = static_cast<int>(input.width);
+    picture.height = static_cast<int>(input.height);
+
+    if (!WebPPictureImportRGBA(
+            &picture,
+            input.pixels.data(),
+            static_cast<int>(input.width * 4))) {
+        WebPPictureFree(&picture);
+        error = "WebP RGBA import failed.";
+        return false;
+    }
+
+    WebPMemoryWriter writer;
+    WebPMemoryWriterInit(&writer);
+
+    picture.writer = WebPMemoryWrite;
+    picture.custom_ptr = &writer;
+
+    const int encoded = WebPEncode(&config, &picture);
+
+    WebPPictureFree(&picture);
+
+    if (!encoded || writer.size == 0 || writer.mem == nullptr) {
+        WebPMemoryWriterClear(&writer);
         error = "WebP encoding failed.";
         return false;
     }
@@ -152,15 +186,14 @@ bool encode_webp(
     std::vector<std::uint8_t> result;
 
     try {
-        result.assign(
-            encoded.get(),
-            encoded.get() + encoded_size
-        );
+        result.assign(writer.mem, writer.mem + writer.size);
     } catch (...) {
+        WebPMemoryWriterClear(&writer);
         error = "Not enough memory to store encoded WebP.";
         return false;
     }
 
+    WebPMemoryWriterClear(&writer);
     output.swap(result);
 
     error.clear();

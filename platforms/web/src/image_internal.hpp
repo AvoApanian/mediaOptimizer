@@ -19,6 +19,7 @@ struct ImageMetadata {
     bool has_icc = false;
     bool has_xmp = false;
     bool has_iptc = false;
+    bool has_adobe = false;
     bool has_comments = false;
     bool has_text = false;
     bool has_unknown_chunks = false;

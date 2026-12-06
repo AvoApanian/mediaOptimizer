@@ -39,3 +39,10 @@ jobs:
 
       - name: Build iOS
         run: cmake --build build/ios --config Release --parallel
+
+      - name: Upload iOS library
+        uses: actions/upload-artifact@v4
+        with:
+          name: mediaOptimizer-ios-simulator-arm64
+          path: build/ios/artifacts/libmediaOptimizer_ios_jpeg.a
+          if-no-files-found: error

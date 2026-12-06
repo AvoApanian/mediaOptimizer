@@ -67,6 +67,8 @@ ExternalProject_Add(libjpeg_turbo_external
     UPDATE_COMMAND ""
 )
 
+file(MAKE_DIRECTORY "${JPEG_INSTALL_DIR}/include")
+
 add_library(jpeg_static_ios STATIC IMPORTED GLOBAL)
 
 set_target_properties(jpeg_static_ios PROPERTIES

@@ -14,7 +14,9 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
     message(FATAL_ERROR "This project must be configured for iOS.")
 endif()
 
-if(NOT CMAKE_OSX_SYSROOT MATCHES "iphone")
+string(TOLOWER "${CMAKE_OSX_SYSROOT}" IOS_SDK_PATH_LOWER)
+
+if(NOT IOS_SDK_PATH_LOWER MATCHES "iphone")
     message(FATAL_ERROR "An iOS SDK must be selected.")
 endif()
 

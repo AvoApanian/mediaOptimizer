@@ -77,6 +77,66 @@ set_target_properties(jpeg_static_ios PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${JPEG_INSTALL_DIR}/include"
 )
 
+
+# --------------------------------------------------
+# libpng
+# --------------------------------------------------
+
+set(PNG_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/libpng")
+set(PNG_INSTALL_DIR "${CMAKE_BINARY_DIR}/_deps/png-install")
+
+if(NOT EXISTS "${PNG_SOURCE_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR "libpng source directory not found.")
+endif()
+
+ExternalProject_Add(libpng_external
+    SOURCE_DIR "${PNG_SOURCE_DIR}"
+    BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/png-build"
+    INSTALL_DIR "${PNG_INSTALL_DIR}"
+
+    CMAKE_GENERATOR "${CMAKE_GENERATOR}"
+
+    CMAKE_ARGS
+        -DCMAKE_SYSTEM_NAME=iOS
+        -DCMAKE_SYSTEM_PROCESSOR=arm64
+        -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
+        -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+        -DCMAKE_OSX_SYSROOT=${CMAKE_OSX_SYSROOT}
+        -DCMAKE_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}
+        -DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}
+        -DCMAKE_INSTALL_PREFIX=<INSTALL_DIR>
+        -DCMAKE_BUILD_TYPE=Release
+        -DZLIB_INCLUDE_DIR=${CMAKE_OSX_SYSROOT}/usr/include
+        -DZLIB_LIBRARY_RELEASE=${CMAKE_OSX_SYSROOT}/usr/lib/libz.tbd
+        -DPNG_SHARED=OFF
+        -DPNG_STATIC=ON
+        -DPNG_TESTS=OFF
+        -DPNG_TOOLS=OFF
+        -DPNG_FRAMEWORK=OFF
+        -DPNG_HARDWARE_OPTIMIZATIONS=OFF
+
+    BUILD_COMMAND
+        ${CMAKE_COMMAND} --build <BINARY_DIR> --config Release --parallel
+
+    INSTALL_COMMAND
+        ${CMAKE_COMMAND} --install <BINARY_DIR> --config Release
+
+    UPDATE_COMMAND ""
+
+    BUILD_BYPRODUCTS
+        "${PNG_INSTALL_DIR}/lib/libpng16.a"
+)
+
+file(MAKE_DIRECTORY "${PNG_INSTALL_DIR}/include")
+
+add_library(png_static_ios STATIC IMPORTED GLOBAL)
+
+set_target_properties(png_static_ios PROPERTIES
+    IMPORTED_LOCATION "${PNG_INSTALL_DIR}/lib/libpng16.a"
+    INTERFACE_INCLUDE_DIRECTORIES "${PNG_INSTALL_DIR}/include"
+    INTERFACE_LINK_LIBRARIES z
+)
+
 # --------------------------------------------------
 # iOS JPEG sources
 # --------------------------------------------------
@@ -105,3 +165,190 @@ set_target_properties(mediaOptimizer_ios_jpeg PROPERTIES
 )
 
 message(STATUS "iOS JPEG target configured successfully.")
+
+# --------------------------------------------------
+# iOS PNG sources
+# --------------------------------------------------
+
+add_library(mediaOptimizer_ios_png STATIC
+    src/metadata_png.cpp
+    src/png.cpp
+)
+
+add_dependencies(mediaOptimizer_ios_png
+    libpng_external
+)
+
+target_include_directories(mediaOptimizer_ios_png
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+
+target_link_libraries(mediaOptimizer_ios_png
+    PRIVATE
+        png_static_ios
+        z
+)
+
+set_target_properties(mediaOptimizer_ios_png PROPERTIES
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/artifacts"
+    ARCHIVE_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/artifacts"
+)
+
+message(STATUS "iOS PNG target configured successfully.")
+
+
+# --------------------------------------------------
+# libwebp
+# --------------------------------------------------
+
+set(WEBP_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/libwebp")
+set(WEBP_INSTALL_DIR "${CMAKE_BINARY_DIR}/_deps/webp-install")
+
+if(NOT EXISTS "${WEBP_SOURCE_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR "libwebp source directory not found.")
+endif()
+
+ExternalProject_Add(libwebp_external
+    SOURCE_DIR "${WEBP_SOURCE_DIR}"
+    BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/webp-build"
+    INSTALL_DIR "${WEBP_INSTALL_DIR}"
+
+    CMAKE_GENERATOR "${CMAKE_GENERATOR}"
+
+    CMAKE_ARGS
+        -DCMAKE_SYSTEM_NAME=iOS
+        -DCMAKE_SYSTEM_PROCESSOR=arm64
+        -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
+        -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+        -DCMAKE_OSX_SYSROOT=${CMAKE_OSX_SYSROOT}
+        -DCMAKE_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}
+        -DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}
+        -DCMAKE_INSTALL_PREFIX=<INSTALL_DIR>
+        -DCMAKE_INSTALL_LIBDIR=lib
+        -DCMAKE_INSTALL_INCLUDEDIR=include
+        -DCMAKE_BUILD_TYPE=Release
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+        -DBUILD_SHARED_LIBS=OFF
+        -DWEBP_LINK_STATIC=ON
+        -DWEBP_ENABLE_SIMD=ON
+        -DWEBP_BUILD_ANIM_UTILS=OFF
+        -DWEBP_BUILD_CWEBP=OFF
+        -DWEBP_BUILD_DWEBP=OFF
+        -DWEBP_BUILD_GIF2WEBP=OFF
+        -DWEBP_BUILD_IMG2WEBP=OFF
+        -DWEBP_BUILD_VWEBP=OFF
+        -DWEBP_BUILD_WEBPINFO=OFF
+        -DWEBP_BUILD_LIBWEBPMUX=OFF
+        -DWEBP_BUILD_WEBPMUX=OFF
+        -DWEBP_BUILD_EXTRAS=OFF
+        -DWEBP_BUILD_FUZZTEST=OFF
+
+    BUILD_COMMAND
+        ${CMAKE_COMMAND} --build <BINARY_DIR> --config Release --parallel
+
+    INSTALL_COMMAND
+        ${CMAKE_COMMAND} --install <BINARY_DIR> --config Release
+
+    UPDATE_COMMAND ""
+
+    BUILD_BYPRODUCTS
+        "${WEBP_INSTALL_DIR}/lib/libsharpyuv.a"
+        "${WEBP_INSTALL_DIR}/lib/libwebp.a"
+        "${WEBP_INSTALL_DIR}/lib/libwebpdemux.a"
+)
+
+file(MAKE_DIRECTORY "${WEBP_INSTALL_DIR}/include")
+
+add_library(sharpyuv_static_ios STATIC IMPORTED GLOBAL)
+
+set_target_properties(sharpyuv_static_ios PROPERTIES
+    IMPORTED_LOCATION "${WEBP_INSTALL_DIR}/lib/libsharpyuv.a"
+    INTERFACE_INCLUDE_DIRECTORIES "${WEBP_INSTALL_DIR}/include"
+)
+
+add_library(webp_static_ios STATIC IMPORTED GLOBAL)
+
+set_target_properties(webp_static_ios PROPERTIES
+    IMPORTED_LOCATION "${WEBP_INSTALL_DIR}/lib/libwebp.a"
+    INTERFACE_INCLUDE_DIRECTORIES "${WEBP_INSTALL_DIR}/include"
+    INTERFACE_LINK_LIBRARIES sharpyuv_static_ios
+)
+
+add_library(webpdemux_static_ios STATIC IMPORTED GLOBAL)
+
+set_target_properties(webpdemux_static_ios PROPERTIES
+    IMPORTED_LOCATION "${WEBP_INSTALL_DIR}/lib/libwebpdemux.a"
+    INTERFACE_INCLUDE_DIRECTORIES "${WEBP_INSTALL_DIR}/include"
+    INTERFACE_LINK_LIBRARIES webp_static_ios
+)
+
+# --------------------------------------------------
+# iOS WebP sources
+# --------------------------------------------------
+
+add_library(mediaOptimizer_ios_webp STATIC
+    src/codecs/webp.cpp
+    src/codecs/metadata_webp.cpp
+)
+
+add_dependencies(mediaOptimizer_ios_webp
+    libwebp_external
+)
+
+target_include_directories(mediaOptimizer_ios_webp
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+
+target_link_libraries(mediaOptimizer_ios_webp
+    PRIVATE
+        webpdemux_static_ios
+        webp_static_ios
+        sharpyuv_static_ios
+)
+
+set_target_properties(mediaOptimizer_ios_webp PROPERTIES
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/artifacts"
+    ARCHIVE_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/artifacts"
+)
+
+message(STATUS "iOS WebP target configured successfully.")
+
+# --------------------------------------------------
+# Complete iOS image optimizer
+# --------------------------------------------------
+
+add_library(mediaOptimizer_ios STATIC
+    src/ios_image_optimizer.cpp
+    src/image_resize.cpp
+)
+
+add_library(mediaOptimizer::ios ALIAS mediaOptimizer_ios)
+
+add_dependencies(mediaOptimizer_ios
+    mediaOptimizer_ios_jpeg
+    mediaOptimizer_ios_png
+    mediaOptimizer_ios_webp
+)
+
+target_include_directories(mediaOptimizer_ios
+    PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+
+target_link_libraries(mediaOptimizer_ios
+    PRIVATE
+        mediaOptimizer_ios_jpeg
+        mediaOptimizer_ios_png
+        mediaOptimizer_ios_webp
+)
+
+set_target_properties(mediaOptimizer_ios PROPERTIES
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/artifacts"
+    ARCHIVE_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/artifacts"
+)
+
+message(STATUS "Complete iOS image optimizer configured successfully.")

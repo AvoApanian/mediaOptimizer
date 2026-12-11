@@ -29,10 +29,14 @@ jobs:
 
       - name: Configure iOS
         run: |
+          IOS_SIMULATOR_SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+
+          echo "Using iOS Simulator SDK: $IOS_SIMULATOR_SDK"
+
           cmake -S platforms/ios -B build/ios \
             -G Xcode \
             -DCMAKE_SYSTEM_NAME=iOS \
-            -DCMAKE_OSX_SYSROOT=iphonesimulator \
+            -DCMAKE_OSX_SYSROOT="$IOS_SIMULATOR_SDK" \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
             -DCMAKE_BUILD_TYPE=Release
@@ -40,9 +44,12 @@ jobs:
       - name: Build iOS
         run: cmake --build build/ios --config Release --parallel
 
-      - name: Upload iOS library
+      - name: Show generated libraries
+        run: find build/ios/artifacts -maxdepth 1 -type f -name '*.a' -print
+
+      - name: Upload iOS libraries
         uses: actions/upload-artifact@v4
         with:
           name: mediaOptimizer-ios-simulator-arm64
-          path: build/ios/artifacts/libmediaOptimizer_ios_jpeg.a
+          path: build/ios/artifacts/*.a
           if-no-files-found: error

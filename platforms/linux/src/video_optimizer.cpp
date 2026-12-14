@@ -1,6 +1,8 @@
 
 #include "mediaOptimizer/video_optimizer.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -18,6 +20,7 @@ namespace {
 struct VideoInfo {
 	double average_fps = 0.0;
 	double nominal_fps = 0.0;
+	double measured_fps = 0.0;
 	double duration = 0.0;
 	int width = 0;
 	int height = 0;
@@ -121,8 +124,8 @@ int parse_int(const std::string& value) {
 
 VideoInfo analyze_video(const fs::path& input) {
 	const std::string command =
-		"ffprobe -v error -select_streams v:0 "
-		"-show_entries stream=codec_name,width,height,avg_frame_rate,r_frame_rate "
+		"ffprobe -v error -count_frames -select_streams v:0 "
+		"-show_entries stream=codec_name,width,height,avg_frame_rate,r_frame_rate,nb_read_frames "
 		"-show_entries format=duration "
 		"-of default=noprint_wrappers=1 " +
 		quote_argument(input.string());
@@ -141,6 +144,11 @@ VideoInfo analyze_video(const fs::path& input) {
 	info.width = parse_int(get("width"));
 	info.height = parse_int(get("height"));
 	info.duration = parse_double(get("duration"));
+	const double frame_count = parse_double(get("nb_read_frames"));
+
+	if (frame_count > 0.0 && info.duration > 0.0) {
+		info.measured_fps = frame_count / info.duration;
+	}
 	info.codec = get("codec_name");
 
 	std::error_code ec;
@@ -159,6 +167,21 @@ VideoInfo analyze_video(const fs::path& input) {
 	}
 
 	return info;
+}
+
+std::string normalized_extension(const fs::path& path) {
+	std::string extension = path.extension().string();
+
+	std::transform(
+		extension.begin(),
+		extension.end(),
+		extension.begin(),
+		[](unsigned char c) {
+			return static_cast<char>(std::tolower(c));
+		}
+	);
+
+	return extension;
 }
 
 fs::path make_temporary_path(const fs::path& output) {
@@ -216,9 +239,11 @@ Result optimize_video(
 
 		const VideoInfo info = analyze_video(input);
 
-		const double fps = info.average_fps > 0.0
-			? info.average_fps
-			: info.nominal_fps;
+		const double fps = info.measured_fps > 0.0
+			? info.measured_fps
+			: (info.average_fps > 0.0
+				? info.average_fps
+				: info.nominal_fps);
 
 		if (fps <= 0.0) {
 			throw std::runtime_error(
@@ -226,12 +251,12 @@ Result optimize_video(
 			);
 		}
 
+		const bool reduce_fps =
+			fps > config.max_fps + 0.01;
+
 		if (!output.parent_path().empty()) {
 			fs::create_directories(output.parent_path());
 		}
-
-		const bool reduce_fps =
-			fps > config.max_fps + 0.01;
 
 		std::string filter;
 
@@ -262,9 +287,7 @@ Result optimize_video(
 			" -preset medium "
 			"-c:a copy ";
 
-		if (!reduce_fps) {
-			command += "-fps_mode:v passthrough ";
-		}
+		command += "-fps_mode:v vfr ";
 
 		command += quote_argument(temporary_output.string());
 
@@ -276,8 +299,16 @@ Result optimize_video(
 			);
 		}
 
+		const VideoInfo output_info = analyze_video(temporary_output);
+
+		if (output_info.duration <= 0.0) {
+			throw std::runtime_error(
+				"La vidéo encodée possède une durée invalide."
+			);
+		}
+
 		const std::uintmax_t temporary_size =
-			fs::file_size(temporary_output);
+			output_info.file_size;
 
 		result.input_size = info.file_size;
 
@@ -289,6 +320,15 @@ Result optimize_video(
 			result.reason = "Vidéo optimisée.";
 		}
 		else {
+			if (normalized_extension(input) !=
+				normalized_extension(output)) {
+				throw std::runtime_error(
+					"La conversion produit un fichier plus volumineux "
+					"que l'original. L'original ne peut pas être conservé "
+					"sous une extension différente."
+				);
+			}
+
 			fs::remove(temporary_output);
 
 			fs::copy_file(

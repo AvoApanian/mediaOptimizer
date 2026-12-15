@@ -32,7 +32,7 @@ struct VideoConfig {
     double max_fps = 60.0;
     int max_width = 2560;
     int max_height = 1440;
-    int crf = 23;
+    int crf = 29;
 };
 
 struct AudioConfig {

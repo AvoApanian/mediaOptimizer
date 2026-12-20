@@ -17,6 +17,7 @@
 #include <string>
 #include <system_error>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace mediaopt {
@@ -224,21 +225,19 @@ struct DecodedVideoFormat {
 	int32_t slice_height = 0;
 };
 
+template <typename FrameCallback>
 void decode_video_track(
 	AMediaExtractor* extractor,
 	AMediaCodec* decoder,
-	std::vector<DecodedFrame>& frames,
-	DecodedVideoFormat& output_format
+	DecodedVideoFormat& output_format,
+	FrameCallback&& on_frame
 ) {
 	bool input_eos = false;
 	bool output_eos = false;
+	bool format_ready = false;
 	int64_t last_presentation_time = 0;
 	int idle_cycles = 0;
-
-	constexpr std::uint64_t kMaximumDecodedMemory =
-		512ULL * 1024ULL * 1024ULL;
-
-	std::uint64_t decoded_memory = 0;
+	size_t decoded_frames = 0;
 
 	while (!output_eos) {
 		bool made_progress = false;
@@ -252,7 +251,6 @@ void decode_video_track(
 
 			if (input_index >= 0) {
 				size_t input_capacity = 0;
-
 				uint8_t* input_buffer =
 					AMediaCodec_getInputBuffer(
 						decoder,
@@ -285,13 +283,12 @@ void decode_video_track(
 						),
 						"Impossible d'envoyer EOS au décodeur."
 					);
-
 					input_eos = true;
 				} else {
-					const int64_t presentation_time =
+					const int64_t timestamp =
 						AMediaExtractor_getSampleTime(extractor);
 
-					if (presentation_time < 0) {
+					if (timestamp < 0) {
 						throw std::runtime_error(
 							"Timestamp vidéo invalide."
 						);
@@ -303,13 +300,13 @@ void decode_video_track(
 							static_cast<size_t>(input_index),
 							0,
 							static_cast<size_t>(sample_size),
-							static_cast<uint64_t>(presentation_time),
+							static_cast<uint64_t>(timestamp),
 							0
 						),
 						"Impossible d'envoyer un paquet au décodeur."
 					);
 
-					last_presentation_time = presentation_time;
+					last_presentation_time = timestamp;
 					AMediaExtractor_advance(extractor);
 				}
 
@@ -317,88 +314,79 @@ void decode_video_track(
 			}
 		}
 
-		AMediaCodecBufferInfo output_info{};
-
+		AMediaCodecBufferInfo info{};
 		const ssize_t output_index =
 			AMediaCodec_dequeueOutputBuffer(
 				decoder,
-				&output_info,
+				&info,
 				kCodecTimeoutUs
 			);
 
 		if (output_index >= 0) {
 			const size_t index = static_cast<size_t>(output_index);
+			DecodedFrame frame;
+			bool has_frame = false;
 
-			if (output_info.size > 0) {
-				size_t output_capacity = 0;
-
-				uint8_t* output_buffer =
+			if (info.size > 0) {
+				size_t capacity = 0;
+				uint8_t* buffer =
 					AMediaCodec_getOutputBuffer(
 						decoder,
 						index,
-						&output_capacity
+						&capacity
 					);
 
-				const std::uint64_t buffer_end =
-					static_cast<std::uint64_t>(output_info.offset)
-					+ static_cast<std::uint64_t>(output_info.size);
+				const uint64_t buffer_end =
+					static_cast<uint64_t>(info.offset)
+					+ static_cast<uint64_t>(info.size);
 
 				if (
-					output_buffer == nullptr
-					|| buffer_end > output_capacity
+					buffer == nullptr
+					|| info.offset < 0
+					|| info.size < 0
+					|| buffer_end > capacity
 				) {
 					AMediaCodec_releaseOutputBuffer(
-						decoder,
-						index,
-						false
+						decoder, index, false
 					);
-
 					throw std::runtime_error(
 						"Buffer de sortie du décodeur invalide."
 					);
 				}
 
-				if (
-					decoded_memory + output_info.size
-					> kMaximumDecodedMemory
-				) {
+				if (!format_ready) {
 					AMediaCodec_releaseOutputBuffer(
-						decoder,
-						index,
-						false
+						decoder, index, false
 					);
-
 					throw std::runtime_error(
-						"La vidéo décodée dépasse la limite mémoire de 512 MiB."
+						"Le format YUV du décodeur est indisponible."
 					);
 				}
 
-				DecodedFrame frame;
-
 				frame.data.assign(
-					output_buffer + output_info.offset,
-					output_buffer + output_info.offset + output_info.size
+					buffer + info.offset,
+					buffer + info.offset + info.size
 				);
-
 				frame.presentation_time_us =
-					output_info.presentationTimeUs;
-
-				decoded_memory += frame.data.size();
-				frames.push_back(std::move(frame));
+					info.presentationTimeUs;
+				has_frame = true;
 			}
 
 			output_eos =
-				(output_info.flags
+				(info.flags
 					& AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) != 0;
 
 			require_status(
 				AMediaCodec_releaseOutputBuffer(
-					decoder,
-					index,
-					false
+					decoder, index, false
 				),
-				"Impossible de libérer le buffer de sortie."
+				"Impossible de libérer le buffer du décodeur."
 			);
+
+			if (has_frame) {
+				on_frame(std::move(frame), output_format);
+				++decoded_frames;
+			}
 
 			made_progress = true;
 		} else if (
@@ -409,11 +397,11 @@ void decode_video_track(
 
 			if (format == nullptr) {
 				throw std::runtime_error(
-					"Impossible de récupérer le format de sortie du décodeur."
+					"Impossible de récupérer le format YUV."
 				);
 			}
 
-			const bool valid_format =
+			const bool valid =
 				AMediaFormat_getInt32(
 					format,
 					AMEDIAFORMAT_KEY_COLOR_FORMAT,
@@ -432,13 +420,21 @@ void decode_video_track(
 
 			AMediaFormat_delete(format);
 
-			if (!valid_format) {
+			if (!valid) {
 				throw std::runtime_error(
 					"Le décodeur ne fournit pas les informations YUV nécessaires."
 				);
 			}
 
+			format_ready = true;
 			made_progress = true;
+		} else if (
+			output_index != AMEDIACODEC_INFO_TRY_AGAIN_LATER
+			&& output_index != AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED
+		) {
+			throw std::runtime_error(
+				"Erreur pendant le décodage vidéo."
+			);
 		}
 
 		if (made_progress) {
@@ -450,13 +446,12 @@ void decode_video_track(
 		}
 	}
 
-	if (frames.empty()) {
+	if (decoded_frames == 0) {
 		throw std::runtime_error(
 			"Aucune frame vidéo décodée."
 		);
 	}
 }
-
 
 std::vector<uint8_t> convert_frame_to_nv12(
 	const DecodedFrame& frame,
@@ -640,116 +635,23 @@ struct EncodedPacket {
 	uint32_t flags = 0;
 };
 
-void encode_video_frames(
+void drain_encoder_output(
 	AMediaCodec* encoder,
-	const std::vector<DecodedFrame>& frames,
 	std::vector<EncodedPacket>& packets,
-	MediaFormatPtr& output_format
+	MediaFormatPtr& output_format,
+	bool wait_for_output,
+	bool& output_eos
 ) {
-	if (frames.empty()) {
-		throw std::runtime_error(
-			"Aucune frame disponible pour l'encodeur."
-		);
-	}
-
-	constexpr std::uint64_t kMaximumEncodedMemory =
+	constexpr uint64_t kMaximumEncodedMemory =
 		512ULL * 1024ULL * 1024ULL;
 
-	std::uint64_t encoded_memory = 0;
-	size_t next_frame = 0;
-	bool input_eos = false;
-	bool output_eos = false;
-	int idle_cycles = 0;
-
 	while (!output_eos) {
-		bool made_progress = false;
-
-		if (!input_eos) {
-			const ssize_t input_index =
-				AMediaCodec_dequeueInputBuffer(
-					encoder,
-					kCodecTimeoutUs
-				);
-
-			if (input_index >= 0) {
-				size_t input_capacity = 0;
-
-				uint8_t* input_buffer =
-					AMediaCodec_getInputBuffer(
-						encoder,
-						static_cast<size_t>(input_index),
-						&input_capacity
-					);
-
-				if (input_buffer == nullptr) {
-					throw std::runtime_error(
-						"Buffer d'entrée de l'encodeur invalide."
-					);
-				}
-
-				if (next_frame < frames.size()) {
-					const DecodedFrame& frame =
-						frames[next_frame];
-
-					if (
-						frame.data.empty()
-						|| frame.data.size() > input_capacity
-					) {
-						throw std::runtime_error(
-							"Une frame NV12 dépasse la capacité du buffer encodeur."
-						);
-					}
-
-					std::copy(
-						frame.data.begin(),
-						frame.data.end(),
-						input_buffer
-					);
-
-					require_status(
-						AMediaCodec_queueInputBuffer(
-							encoder,
-							static_cast<size_t>(input_index),
-							0,
-							frame.data.size(),
-							static_cast<uint64_t>(
-								frame.presentation_time_us
-							),
-							0
-						),
-						"Impossible d'envoyer une frame à l'encodeur."
-					);
-
-					++next_frame;
-				} else {
-					require_status(
-						AMediaCodec_queueInputBuffer(
-							encoder,
-							static_cast<size_t>(input_index),
-							0,
-							0,
-							static_cast<uint64_t>(
-								frames.back().presentation_time_us
-							),
-							AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM
-						),
-						"Impossible d'envoyer EOS à l'encodeur."
-					);
-
-					input_eos = true;
-				}
-
-				made_progress = true;
-			}
-		}
-
 		AMediaCodecBufferInfo info{};
-
 		const ssize_t output_index =
 			AMediaCodec_dequeueOutputBuffer(
 				encoder,
 				&info,
-				kCodecTimeoutUs
+				wait_for_output ? kCodecTimeoutUs : 0
 			);
 
 		if (output_index >= 0) {
@@ -757,29 +659,27 @@ void encode_video_frames(
 				static_cast<size_t>(output_index);
 
 			if (info.size > 0) {
-				size_t output_capacity = 0;
-
-				uint8_t* output_buffer =
+				size_t capacity = 0;
+				uint8_t* buffer =
 					AMediaCodec_getOutputBuffer(
 						encoder,
 						index,
-						&output_capacity
+						&capacity
 					);
 
-				const std::uint64_t buffer_end =
-					static_cast<std::uint64_t>(info.offset)
-					+ static_cast<std::uint64_t>(info.size);
+				const uint64_t buffer_end =
+					static_cast<uint64_t>(info.offset)
+					+ static_cast<uint64_t>(info.size);
 
 				if (
-					output_buffer == nullptr
-					|| buffer_end > output_capacity
+					buffer == nullptr
+					|| info.offset < 0
+					|| info.size < 0
+					|| buffer_end > capacity
 				) {
 					AMediaCodec_releaseOutputBuffer(
-						encoder,
-						index,
-						false
+						encoder, index, false
 					);
-
 					throw std::runtime_error(
 						"Buffer de sortie de l'encodeur invalide."
 					);
@@ -789,36 +689,37 @@ void encode_video_frames(
 					(info.flags
 						& AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG) == 0
 				) {
+					uint64_t current_memory = 0;
+
+					for (const EncodedPacket& packet : packets) {
+						current_memory += packet.data.size();
+					}
+
 					if (
-						static_cast<size_t>(info.size) > kMaximumCompressedPacketSize
-						|| encoded_memory + info.size
+						static_cast<size_t>(info.size)
+							> kMaximumCompressedPacketSize
+						|| current_memory
+							+ static_cast<uint64_t>(info.size)
 							> kMaximumEncodedMemory
 					) {
 						AMediaCodec_releaseOutputBuffer(
-							encoder,
-							index,
-							false
+							encoder, index, false
 						);
-
 						throw std::runtime_error(
 							"Les paquets encodés dépassent la limite mémoire."
 						);
 					}
 
 					EncodedPacket packet;
-
 					packet.data.assign(
-						output_buffer + info.offset,
-						output_buffer + info.offset + info.size
+						buffer + info.offset,
+						buffer + info.offset + info.size
 					);
-
 					packet.presentation_time_us =
 						info.presentationTimeUs;
-
 					packet.flags = info.flags
 						& ~AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM;
 
-					encoded_memory += packet.data.size();
 					packets.push_back(std::move(packet));
 				}
 			}
@@ -829,17 +730,14 @@ void encode_video_frames(
 
 			require_status(
 				AMediaCodec_releaseOutputBuffer(
-					encoder,
-					index,
-					false
+					encoder, index, false
 				),
 				"Impossible de libérer le buffer de l'encodeur."
 			);
+			continue;
+		}
 
-			made_progress = true;
-		} else if (
-			output_index == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED
-		) {
+		if (output_index == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
 			AMediaFormat* format =
 				AMediaCodec_getOutputFormat(encoder);
 
@@ -850,25 +748,160 @@ void encode_video_frames(
 			}
 
 			output_format.reset(format);
-			made_progress = true;
+			continue;
 		}
 
-		if (made_progress) {
-			idle_cycles = 0;
-		} else if (++idle_cycles > 12000) {
-			throw std::runtime_error(
-				"L'encodeur H.264 ne progresse plus."
-			);
+		if (
+			output_index == AMEDIACODEC_INFO_TRY_AGAIN_LATER
+			|| output_index == AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED
+		) {
+			return;
 		}
-	}
 
-	if (!output_format || packets.empty()) {
 		throw std::runtime_error(
-			"L'encodeur n'a produit aucun paquet H.264 exploitable."
+			"Erreur pendant la récupération des paquets H.264."
 		);
 	}
 }
 
+void submit_frame_to_encoder(
+	AMediaCodec* encoder,
+	const std::vector<uint8_t>& frame,
+	int64_t timestamp,
+	std::vector<EncodedPacket>& packets,
+	MediaFormatPtr& output_format
+) {
+	if (frame.empty()) {
+		throw std::runtime_error(
+			"Impossible d'envoyer une frame NV12 vide."
+		);
+	}
+
+	bool output_eos = false;
+
+	for (int idle_cycles = 0; idle_cycles < 12000; ++idle_cycles) {
+		const ssize_t input_index =
+			AMediaCodec_dequeueInputBuffer(
+				encoder,
+				kCodecTimeoutUs
+			);
+
+		if (input_index >= 0) {
+			size_t capacity = 0;
+			uint8_t* buffer =
+				AMediaCodec_getInputBuffer(
+					encoder,
+					static_cast<size_t>(input_index),
+					&capacity
+				);
+
+			if (buffer == nullptr || frame.size() > capacity) {
+				throw std::runtime_error(
+					"Une frame NV12 dépasse la capacité du buffer encodeur."
+				);
+			}
+
+			std::copy(
+				frame.begin(),
+				frame.end(),
+				buffer
+			);
+
+			require_status(
+				AMediaCodec_queueInputBuffer(
+					encoder,
+					static_cast<size_t>(input_index),
+					0,
+					frame.size(),
+					static_cast<uint64_t>(timestamp),
+					0
+				),
+				"Impossible d'envoyer une frame à l'encodeur."
+			);
+
+			drain_encoder_output(
+				encoder, packets, output_format, false, output_eos
+			);
+
+			if (output_eos) {
+				throw std::runtime_error(
+					"L'encodeur a terminé avant la fin des frames."
+				);
+			}
+
+			return;
+		}
+
+		drain_encoder_output(
+			encoder, packets, output_format, true, output_eos
+		);
+
+		if (output_eos) {
+			throw std::runtime_error(
+				"L'encodeur a terminé avant la fin des frames."
+			);
+		}
+	}
+
+	throw std::runtime_error(
+		"L'encodeur ne libère aucun buffer d'entrée."
+	);
+}
+
+void finish_encoder(
+	AMediaCodec* encoder,
+	std::vector<EncodedPacket>& packets,
+	MediaFormatPtr& output_format,
+	int64_t last_timestamp
+) {
+	bool output_eos = false;
+	bool input_eos = false;
+
+	for (int idle_cycles = 0; idle_cycles < 12000 && !input_eos; ++idle_cycles) {
+		const ssize_t input_index =
+			AMediaCodec_dequeueInputBuffer(
+				encoder,
+				kCodecTimeoutUs
+			);
+
+		if (input_index >= 0) {
+			require_status(
+				AMediaCodec_queueInputBuffer(
+					encoder,
+					static_cast<size_t>(input_index),
+					0,
+					0,
+					static_cast<uint64_t>(last_timestamp),
+					AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM
+				),
+				"Impossible d'envoyer EOS à l'encodeur."
+			);
+			input_eos = true;
+		} else {
+			drain_encoder_output(
+				encoder, packets, output_format, true, output_eos
+			);
+		}
+	}
+
+	if (!input_eos) {
+		throw std::runtime_error(
+			"Impossible de terminer l'entrée de l'encodeur."
+		);
+	}
+
+	for (int idle_cycles = 0; idle_cycles < 12000 && !output_eos; ++idle_cycles) {
+		drain_encoder_output(
+			encoder, packets, output_format, true, output_eos
+		);
+	}
+
+	if (!output_eos || !output_format || packets.empty()) {
+		throw std::runtime_error(
+			"L'encodeur H.264 n'a pas produit une sortie complète."
+		);
+	}
+}
 
 struct AudioPacket {
 	std::vector<uint8_t> data;
@@ -1455,30 +1488,6 @@ Result optimize_video(
 			);
 		}
 
-		require_status(
-			AMediaCodec_start(decoder.get()),
-			"Impossible de démarrer le décodeur H.264."
-		);
-
-		std::vector<DecodedFrame> decoded_frames;
-		DecodedVideoFormat decoded_format;
-
-		decode_video_track(
-			extractor,
-			decoder.get(),
-			decoded_frames,
-			decoded_format
-		);
-
-		AMediaExtractor_delete(extractor);
-		extractor = nullptr;
-
-		if (decoded_frames.empty()) {
-			throw std::runtime_error(
-				"Aucune frame décodée disponible pour l'encodage."
-			);
-		}
-
 		const double scale = std::min({
 			1.0,
 			static_cast<double>(config.max_width) / width,
@@ -1494,17 +1503,6 @@ Result optimize_video(
 			2,
 			static_cast<int>(std::floor(height * scale)) & ~1
 		);
-
-		for (DecodedFrame& frame : decoded_frames) {
-			frame.data = convert_frame_to_nv12(
-				frame,
-				width,
-				height,
-				decoded_format,
-				output_width,
-				output_height
-			);
-		}
 
 		const int target_bitrate = calculate_video_bitrate(
 			output_width,
@@ -1563,10 +1561,11 @@ Result optimize_video(
 			21
 		);
 
-		AMediaCodec* encoder =
-			AMediaCodec_createEncoderByType("video/avc");
+		MediaCodecPtr encoder(
+			AMediaCodec_createEncoderByType("video/avc")
+		);
 
-		if (encoder == nullptr) {
+		if (!encoder) {
 			AMediaFormat_delete(encoder_format);
 			throw std::runtime_error(
 				"Aucun encodeur H.264 Android disponible."
@@ -1575,7 +1574,7 @@ Result optimize_video(
 
 		const media_status_t configure_status =
 			AMediaCodec_configure(
-				encoder,
+				encoder.get(),
 				encoder_format,
 				nullptr,
 				nullptr,
@@ -1585,17 +1584,17 @@ Result optimize_video(
 		AMediaFormat_delete(encoder_format);
 
 		if (configure_status != AMEDIA_OK) {
-			AMediaCodec_delete(encoder);
+			encoder.reset();
 			throw std::runtime_error(
 				"L'encodeur H.264 refuse le format YUV420 semi-planar."
 			);
 		}
 
 		const media_status_t start_status =
-			AMediaCodec_start(encoder);
+			AMediaCodec_start(encoder.get());
 
 		if (start_status != AMEDIA_OK) {
-			AMediaCodec_delete(encoder);
+			encoder.reset();
 			throw std::runtime_error(
 				"Impossible de démarrer l'encodeur H.264."
 			);
@@ -1603,18 +1602,51 @@ Result optimize_video(
 
 		std::vector<EncodedPacket> encoded_packets;
 		MediaFormatPtr encoded_format;
+		DecodedVideoFormat decoded_format;
+		int64_t last_frame_timestamp = 0;
 
-		encode_video_frames(
-			encoder,
-			decoded_frames,
-			encoded_packets,
-			encoded_format
+		require_status(
+			AMediaCodec_start(decoder.get()),
+			"Impossible de démarrer le décodeur H.264."
 		);
 
-		AMediaCodec_stop(encoder);
-		AMediaCodec_delete(encoder);
+		decode_video_track(
+			extractor,
+			decoder.get(),
+			decoded_format,
+			[&](
+				DecodedFrame&& decoded_frame,
+				const DecodedVideoFormat& frame_format
+			) {
+				last_frame_timestamp =
+					decoded_frame.presentation_time_us;
 
-		AMediaCodec_stop(decoder.get());
+				decoded_frame.data = convert_frame_to_nv12(
+					decoded_frame,
+					width,
+					height,
+					frame_format,
+					output_width,
+					output_height
+				);
+
+				submit_frame_to_encoder(
+					encoder.get(),
+					decoded_frame.data,
+					decoded_frame.presentation_time_us,
+					encoded_packets,
+					encoded_format
+				);
+			}
+		);
+
+		finish_encoder(
+			encoder.get(),
+			encoded_packets,
+			encoded_format,
+			last_frame_timestamp
+		);
+
 		AMediaExtractor_delete(extractor);
 		extractor = nullptr;
 

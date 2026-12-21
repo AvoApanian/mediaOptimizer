@@ -250,6 +250,7 @@ if(ANDROID)
         mediaopt_webpmux
         z
         dl
+        mediandk
     )
 endif()
 

@@ -1,0 +1,11 @@
+FFmpeg:
+  Repository: https://git.ffmpeg.org/ffmpeg.git
+  Version: n7.1
+  Commit: b08d7969c550a804a59511c7b83f2dd8cc0499b8
+
+x264:
+  Repository: https://github.com/mirror/x264.git
+  Commit: c24e06c2e184345ceb33eb20a15d1024d9fd3497
+
+Emscripten:
+  Version: 7.0.1

@@ -1,0 +1,16 @@
+diff --git a/common/cpu.c b/common/cpu.c
+index fb7c07d..20ac889 100644
+--- a/common/cpu.c
++++ b/common/cpu.c
+@@ -512,8 +512,9 @@ int x264_cpu_num_processors( void )
+     return sysconf( _SC_NPROCESSORS_ONLN );
+ 
+ #elif SYS_LINUX
+-#ifdef __ANDROID__
+-    // Android NDK does not expose sched_getaffinity
++#if defined(__EMSCRIPTEN__)
++    return 1;
++#elif defined(__ANDROID__)
+     return sysconf( _SC_NPROCESSORS_CONF );
+ #else
+     cpu_set_t p_aff;

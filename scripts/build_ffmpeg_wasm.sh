@@ -52,12 +52,9 @@ fi
 
 echo "========== BUILD X264 =========="
 
-./configure \
+CC=emcc AR=emar RANLIB=emranlib ./configure \
 	--host=x86_32-unknown-linux \
 	--cross-prefix= \
-	--cc=emcc \
-	--ar=emar \
-	--ranlib=emranlib \
 	--enable-static \
 	--disable-cli \
 	--disable-opencl \

@@ -1,12 +1,16 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(mediaOptimizerIOS LANGUAGES C CXX)
+project(mediaOptimizerIOS LANGUAGES C CXX OBJCXX)
 
 include(ExternalProject)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+set(CMAKE_OBJCXX_STANDARD 17)
+set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+set(CMAKE_OBJCXX_EXTENSIONS OFF)
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
@@ -324,7 +328,20 @@ message(STATUS "iOS WebP target configured successfully.")
 add_library(mediaOptimizer_ios STATIC
     src/ios_image_optimizer.cpp
     src/image_resize.cpp
+    src/ios_video_optimizer.mm
 )
+
+set_source_files_properties(src/ios_video_optimizer.mm PROPERTIES
+    COMPILE_FLAGS "-fobjc-arc"
+)
+
+find_library(AVFOUNDATION_FRAMEWORK AVFoundation REQUIRED)
+find_library(COREMEDIA_FRAMEWORK CoreMedia REQUIRED)
+find_library(COREVIDEO_FRAMEWORK CoreVideo REQUIRED)
+find_library(COREIMAGE_FRAMEWORK CoreImage REQUIRED)
+find_library(VIDEOTOOLBOX_FRAMEWORK VideoToolbox REQUIRED)
+find_library(AUDIOTOOLBOX_FRAMEWORK AudioToolbox REQUIRED)
+find_library(FOUNDATION_FRAMEWORK Foundation REQUIRED)
 
 add_library(mediaOptimizer::ios ALIAS mediaOptimizer_ios)
 
@@ -337,6 +354,7 @@ add_dependencies(mediaOptimizer_ios
 target_include_directories(mediaOptimizer_ios
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../include"
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
@@ -346,6 +364,13 @@ target_link_libraries(mediaOptimizer_ios
         mediaOptimizer_ios_jpeg
         mediaOptimizer_ios_png
         mediaOptimizer_ios_webp
+        ${AVFOUNDATION_FRAMEWORK}
+        ${COREMEDIA_FRAMEWORK}
+        ${COREVIDEO_FRAMEWORK}
+        ${COREIMAGE_FRAMEWORK}
+        ${VIDEOTOOLBOX_FRAMEWORK}
+        ${AUDIOTOOLBOX_FRAMEWORK}
+        ${FOUNDATION_FRAMEWORK}
 )
 
 set_target_properties(mediaOptimizer_ios PROPERTIES

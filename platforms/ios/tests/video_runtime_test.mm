@@ -189,11 +189,13 @@ static bool inspect_video(
 }
 
 static int run_test() {
-	std::string report;
+	std::string report = "RUNNING: run_test entered\n";
+	write_report(report);
 
 	auto log = [&report](const std::string& line) {
 		report += line + "\n";
 		std::cout << line << std::endl;
+		write_report(report);
 	};
 
 	@autoreleasepool {

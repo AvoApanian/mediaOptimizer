@@ -108,6 +108,15 @@ jobs:
 
           mkdir -p build/ios/video-test-output
 
+          echo "========== SIMULATOR LOGS =========="
+          xcrun simctl spawn "$IOS_SIMULATOR_UDID" log show \
+            --last 15m \
+            --style compact \
+            --predicate 'process == "mediaOptimizer_ios_video_test"' \
+            > build/ios/simulator.log 2>&1 || true
+
+          echo "Simulator logs saved to build/ios/simulator.log"
+
           if [ -s "$REPORT" ]; then
             cp "$REPORT" build/ios/video-test-report.txt
             cat "$REPORT"
@@ -147,5 +156,6 @@ jobs:
           name: mediaOptimizer-ios-video-runtime-test
           path: |
             build/ios/video-test-report.txt
+            build/ios/simulator.log
             build/ios/video-test-output/verified-output.mp4
           if-no-files-found: warn

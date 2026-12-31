@@ -379,3 +379,44 @@ set_target_properties(mediaOptimizer_ios PROPERTIES
 )
 
 message(STATUS "Complete iOS image optimizer configured successfully.")
+
+# --------------------------------------------------
+# iOS Video Runtime Test App
+# --------------------------------------------------
+
+find_library(UIKIT_FRAMEWORK UIKit REQUIRED)
+
+set(IOS_VIDEO_TEST_FIXTURE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/esh.mp4"
+)
+
+set_source_files_properties(
+    "${IOS_VIDEO_TEST_FIXTURE}"
+    PROPERTIES
+        MACOSX_PACKAGE_LOCATION Resources
+)
+
+add_executable(mediaOptimizer_ios_video_test MACOSX_BUNDLE
+    tests/video_runtime_test.mm
+    "${IOS_VIDEO_TEST_FIXTURE}"
+)
+
+set_source_files_properties(
+    tests/video_runtime_test.mm
+    PROPERTIES
+        COMPILE_FLAGS "-fobjc-arc"
+)
+
+set_target_properties(mediaOptimizer_ios_video_test PROPERTIES
+    MACOSX_BUNDLE_INFO_PLIST
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/Info.plist"
+    XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED "NO"
+)
+
+target_link_libraries(mediaOptimizer_ios_video_test
+    PRIVATE
+        mediaOptimizer_ios
+        ${UIKIT_FRAMEWORK}
+)
+
+message(STATUS "iOS video runtime test app configured successfully.")

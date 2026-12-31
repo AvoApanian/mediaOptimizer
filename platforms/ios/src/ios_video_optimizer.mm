@@ -7,6 +7,7 @@
 #import <CoreVideo/CoreVideo.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -152,6 +153,13 @@ fs::path create_temporary_path(const fs::path& output) {
 		throw std::runtime_error("Could not create temporary output file.");
 
 	close(descriptor);
+
+	if(unlink(buffer.data()) != 0)
+		throw std::system_error(
+			errno,
+			std::generic_category(),
+			"Could not prepare temporary output path."
+		);
 
 	return fs::path(buffer.data());
 }

@@ -44,11 +44,42 @@ std::string ns_string(NSString* value) {
 	return text != nullptr ? text : "Unknown Apple framework error";
 }
 
-std::string ns_error(NSError* error) {
+std::string ns_error_details(NSError* error, unsigned depth) {
 	if(error == nil)
 		return "Unknown Apple framework error";
 
-	return ns_string(error.localizedDescription);
+	std::string message =
+		ns_string(error.localizedDescription);
+
+	message += " [domain=" + ns_string(error.domain);
+	message += ", code=" + std::to_string(error.code) + "]";
+
+	if(error.localizedFailureReason != nil) {
+		message += " Reason: ";
+		message += ns_string(error.localizedFailureReason);
+	}
+
+	if(error.localizedRecoverySuggestion != nil) {
+		message += " Recovery: ";
+		message += ns_string(error.localizedRecoverySuggestion);
+	}
+
+	id underlying_value = error.userInfo[NSUnderlyingErrorKey];
+
+	if(depth < 4 &&
+		[underlying_value isKindOfClass:[NSError class]]) {
+		message += " Underlying: ";
+		message += ns_error_details(
+			(NSError*)underlying_value,
+			depth + 1
+		);
+	}
+
+	return message;
+}
+
+std::string ns_error(NSError* error) {
+	return ns_error_details(error, 0);
 }
 
 double calculate_video_bitrate(

@@ -167,7 +167,6 @@ fs::path create_temporary_path(const fs::path& output) {
 bool append_video_frame(
 	CMSampleBufferRef sample,
 	AVAssetWriter* writer,
-	AVAssetWriterInput* writer_input,
 	AVAssetWriterInputPixelBufferAdaptor* adaptor,
 	CIContext* context,
 	int output_width,
@@ -202,20 +201,8 @@ bool append_video_frame(
 		return false;
 	}
 
-	if(!writer_input.readyForMoreMediaData)
-		NSLog(@"[mediaopt] VIDEO writer input is not ready; waiting.");
 
-	while(!writer_input.readyForMoreMediaData) {
-		if(writer.status != AVAssetWriterStatusWriting) {
-			if(error != nullptr)
-				*error = writer.error;
-			return false;
-		}
-
-		usleep(1000);
-	}
-
-	NSLog(@"[mediaopt] VIDEO writer input ready.");
+	NSLog(@"[mediaopt] VIDEO output buffer allocation begin.");
 
 	CVPixelBufferPoolRef pool = adaptor.pixelBufferPool;
 
@@ -604,127 +591,112 @@ Result optimize_video(
 			const CMTime minimum_interval =
 				CMTimeMakeWithSeconds(1.0 / config.max_fps, 60000);
 
-			bool video_ok = true;
+			bool video_finished = false;
+			bool audio_finished =
+				audio_output == nil || audio_input == nil;
+
 			NSUInteger video_frame_count = 0;
+			NSUInteger audio_sample_count = 0;
 
-			while(true) {
-				NSLog(@"[mediaopt] VIDEO read begin, frame=%lu.",
-					(unsigned long)(video_frame_count + 1));
+			NSLog(@"[mediaopt] INTERLEAVED processing begin.");
 
-				CMSampleBufferRef sample = [video_output copyNextSampleBuffer];
-
-				if(sample == nullptr) {
-					NSLog(@"[mediaopt] VIDEO read returned null; reader_status=%ld.",
-						(long)reader.status);
-					break;
-				}
-
-				++video_frame_count;
-				NSLog(@"[mediaopt] VIDEO read complete, frame=%lu.",
-					(unsigned long)video_frame_count);
-
-				NSError* append_error = nil;
-				NSLog(@"[mediaopt] VIDEO append begin, frame=%lu.",
-					(unsigned long)video_frame_count);
-
-				video_ok = append_video_frame(
-					sample,
-					writer,
-					video_input,
-					adaptor,
-					context,
-					output_width,
-					output_height,
-					last_timestamp,
-					minimum_interval,
-					&append_error
-				);
-
-				NSLog(@"[mediaopt] VIDEO append end, frame=%lu, success=%d.",
-					(unsigned long)video_frame_count, video_ok ? 1 : 0);
-
-				CFRelease(sample);
-
-				if(!video_ok) {
+			while(!video_finished || !audio_finished) {
+				if(writer.status != AVAssetWriterStatusWriting) {
 					[reader cancelReading];
 					[writer cancelWriting];
-
-					return make_result_error(append_error != nil
-							? ns_error(append_error)
-							: ns_error(writer.error)
-					);
+					return make_result_error(ns_error(writer.error));
 				}
-			}
 
-			NSLog(@"[mediaopt] VIDEO processing complete; frames=%lu.",
-				(unsigned long)video_frame_count);
-			[video_input markAsFinished];
-			NSLog(@"[mediaopt] VIDEO input marked finished.");
+				bool progressed = false;
 
-			if(reader.status == AVAssetReaderStatusFailed) {
-				[writer cancelWriting];
-				return make_result_error(ns_error(reader.error));
-			}
+				if(!video_finished && video_input.readyForMoreMediaData) {
+					NSLog(@"[mediaopt] VIDEO read begin, frame=%lu.",
+						(unsigned long)(video_frame_count + 1));
 
-			if(audio_output != nil && audio_input != nil) {
-				NSLog(@"[mediaopt] AUDIO processing begin.");
-				NSUInteger audio_sample_count = 0;
+					CMSampleBufferRef sample =
+						[video_output copyNextSampleBuffer];
 
-				while(true) {
-					if(!audio_input.readyForMoreMediaData)
-						NSLog(@"[mediaopt] AUDIO writer input is not ready; waiting.");
+					if(sample == nullptr) {
+						NSLog(@"[mediaopt] VIDEO input reached end; reader_status=%ld.",
+							(long)reader.status);
 
-					while(!audio_input.readyForMoreMediaData) {
-						if(writer.status != AVAssetWriterStatusWriting) {
+						video_finished = true;
+						[video_input markAsFinished];
+						NSLog(@"[mediaopt] VIDEO input marked finished.");
+					} else {
+						++video_frame_count;
+						NSError* append_error = nil;
+
+						const bool video_ok = append_video_frame(
+							sample,
+							writer,
+							adaptor,
+							context,
+							output_width,
+							output_height,
+							last_timestamp,
+							minimum_interval,
+							&append_error
+						);
+
+						CFRelease(sample);
+
+						if(!video_ok) {
 							[reader cancelReading];
 							[writer cancelWriting];
-							return make_result_error(ns_error(writer.error));
-						}
 
-						usleep(1000);
+							return make_result_error(append_error != nil
+									? ns_error(append_error)
+									: ns_error(writer.error)
+							);
+						}
 					}
 
-					NSLog(@"[mediaopt] AUDIO read begin, sample=%lu.",
-						(unsigned long)(audio_sample_count + 1));
+					progressed = true;
+				}
 
+				if(!audio_finished && audio_input.readyForMoreMediaData) {
 					CMSampleBufferRef sample =
 						[audio_output copyNextSampleBuffer];
 
 					if(sample == nullptr) {
-						NSLog(@"[mediaopt] AUDIO read returned null; reader_status=%ld.",
+						NSLog(@"[mediaopt] AUDIO input reached end; reader_status=%ld.",
 							(long)reader.status);
-						break;
+
+						audio_finished = true;
+						[audio_input markAsFinished];
+						NSLog(@"[mediaopt] AUDIO input marked finished.");
+					} else {
+						++audio_sample_count;
+
+						const BOOL appended =
+							[audio_input appendSampleBuffer:sample];
+
+						CFRelease(sample);
+
+						if(!appended) {
+							[reader cancelReading];
+							[writer cancelWriting];
+							return make_result_error(ns_error(writer.error));
+						}
 					}
 
-					++audio_sample_count;
-					NSLog(@"[mediaopt] AUDIO read complete, sample=%lu.",
-						(unsigned long)audio_sample_count);
-
-					const BOOL appended =
-						[audio_input appendSampleBuffer:sample];
-
-					CFRelease(sample);
-
-					NSLog(@"[mediaopt] AUDIO append end, sample=%lu, success=%d.",
-						(unsigned long)audio_sample_count, appended ? 1 : 0);
-
-					if(!appended) {
-						[reader cancelReading];
-						[writer cancelWriting];
-						return make_result_error(ns_error(writer.error));
-					}
+					progressed = true;
 				}
 
-				NSLog(@"[mediaopt] AUDIO processing complete; samples=%lu.",
-					(unsigned long)audio_sample_count);
-				[audio_input markAsFinished];
-				NSLog(@"[mediaopt] AUDIO input marked finished.");
+				if(!progressed)
+					usleep(1000);
 			}
+
+			NSLog(@"[mediaopt] INTERLEAVED processing complete; video_frames=%lu, audio_samples=%lu.",
+				(unsigned long)video_frame_count,
+				(unsigned long)audio_sample_count);
 
 			if(reader.status == AVAssetReaderStatusFailed) {
 				[writer cancelWriting];
 				return make_result_error(ns_error(reader.error));
 			}
+
 
 			dispatch_semaphore_t semaphore =
 				dispatch_semaphore_create(0);

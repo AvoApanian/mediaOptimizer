@@ -1283,8 +1283,10 @@ void mux_optimized_video(
 		result.output_path = input;
 		result.reason =
 			"La vidéo optimisée n'est pas plus petite. "
-			"L'original est conservé.";
+			"L'original est conservé. Taille du candidat encodé : "
+			+ std::to_string(output_size) + " octets.";
 
+		result.output_size = input_size;
 		return;
 	}
 
@@ -1449,6 +1451,28 @@ Result optimize_video(
 			);
 		}
 
+		int32_t source_fps_value = 0;
+		int32_t source_bitrate_value = 0;
+
+		AMediaFormat_getInt32(
+			video_format,
+			AMEDIAFORMAT_KEY_FRAME_RATE,
+			&source_fps_value
+		);
+
+		AMediaFormat_getInt32(
+			video_format,
+			AMEDIAFORMAT_KEY_BIT_RATE,
+			&source_bitrate_value
+		);
+
+		const double source_fps = source_fps_value > 0
+			? static_cast<double>(source_fps_value)
+			: config.max_fps;
+
+		const double effective_fps =
+			std::min(source_fps, config.max_fps);
+
 		require_status(
 			AMediaExtractor_selectTrack(
 				extractor,
@@ -1504,12 +1528,23 @@ Result optimize_video(
 			static_cast<int>(std::floor(height * scale)) & ~1
 		);
 
-		const int target_bitrate = calculate_video_bitrate(
+		int target_bitrate = calculate_video_bitrate(
 			output_width,
 			output_height,
-			config.max_fps,
+			effective_fps,
 			config.crf
 		);
+
+		if (source_bitrate_value > 0) {
+			const int source_bitrate_cap = static_cast<int>(
+				static_cast<int64_t>(source_bitrate_value) * 85 / 100
+			);
+
+			target_bitrate = std::min(
+				target_bitrate,
+				source_bitrate_cap
+			);
+		}
 
 		AMediaFormat* encoder_format = AMediaFormat_new();
 
@@ -1546,7 +1581,7 @@ Result optimize_video(
 		AMediaFormat_setInt32(
 			encoder_format,
 			AMEDIAFORMAT_KEY_FRAME_RATE,
-			static_cast<int32_t>(std::ceil(config.max_fps))
+			static_cast<int32_t>(std::ceil(effective_fps))
 		);
 
 		AMediaFormat_setInt32(

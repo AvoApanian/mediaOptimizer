@@ -454,11 +454,38 @@ Result optimize_video(
 			if(output_width < 2 || output_height < 2)
 				return make_result_error("Maximum dimensions must allow at least 2x2 output pixels.");
 
-			const double bitrate = calculate_video_bitrate(
+			const double source_fps =
+				static_cast<double>(video_track.nominalFrameRate);
+
+			const double effective_fps =
+				std::isfinite(source_fps) && source_fps > 0.0
+					? std::min(source_fps, config.max_fps)
+					: config.max_fps;
+
+			const double source_bitrate =
+				static_cast<double>(video_track.estimatedDataRate);
+
+			double bitrate = calculate_video_bitrate(
 				output_width,
 				output_height,
-				config.max_fps,
+				effective_fps,
 				config.crf
+			);
+
+			if(std::isfinite(source_bitrate) && source_bitrate > 0.0) {
+				bitrate = std::min(
+					bitrate,
+					source_bitrate * 0.85
+				);
+			}
+
+			NSLog(
+				@"[mediaOptimizer] Source FPS: %.2f, effective FPS: %.2f, "
+				 "source bitrate: %.0f, target bitrate: %.0f",
+				source_fps,
+				effective_fps,
+				source_bitrate,
+				bitrate
 			);
 
 			NSError* error = nil;
@@ -497,9 +524,9 @@ Result optimize_video(
 			NSDictionary* compression_properties = @{
 				AVVideoAverageBitRateKey: @(static_cast<NSInteger>(bitrate)),
 				AVVideoExpectedSourceFrameRateKey:
-					@(static_cast<NSInteger>(std::ceil(config.max_fps))),
+					@(static_cast<NSInteger>(std::ceil(effective_fps))),
 				AVVideoMaxKeyFrameIntervalKey:
-					@(static_cast<NSInteger>(std::ceil(config.max_fps * 2.0))),
+					@(static_cast<NSInteger>(std::ceil(effective_fps * 2.0))),
 				AVVideoAllowFrameReorderingKey: @NO
 			};
 
@@ -722,13 +749,19 @@ Result optimize_video(
 			if(!fs::exists(temporary.path))
 				return make_result_error("Encoder did not produce an output file.");
 
-			result.output_size = fs::file_size(temporary.path);
+			const std::uintmax_t candidate_size =
+				fs::file_size(temporary.path);
 
-			if(result.output_size >= result.input_size) {
+			result.output_size = candidate_size;
+
+			if(candidate_size >= result.input_size) {
 				result.status = Status::OriginalKept;
 				result.output_path = input;
 				result.output_size = result.input_size;
-				result.reason = "Original retained because the optimized video was not smaller.";
+				result.reason =
+					"Original retained because the optimized video was not smaller. "
+					"Encoded candidate size: "
+					+ std::to_string(candidate_size) + " bytes.";
 				return result;
 			}
 
